@@ -1,59 +1,83 @@
-# =============================================================================
-# Azure: bastion (DMZ) + app-node (Nginx ingress) + db-node (Postgres/Mongo/Redis/etcd)
-# =============================================================================
 
-locals {
-  az_prefix = "${var.project_name}-az"
-
-  # Azure D-series device order: /dev/sda = OS, /dev/sdb = ephemeral, data LUNs start at /dev/sdc.
-  # Keep this map in sync with azurerm_virtual_machine_data_disk_attachment.lun below.
-  az_db_data_disks = {
-    pgsql = { lun = 0, size_gb = 16, dev = "/dev/sdc" }
-    mongo = { lun = 1, size_gb = 16, dev = "/dev/sdd" }
-    redis = { lun = 2, size_gb = 16, dev = "/dev/sde" }
-    etcd  = { lun = 3, size_gb = 16, dev = "/dev/sdf" }
+provider "azurerm" {
+  features {
+    resource_group {
+      prevent_deletion_if_contains_resources = false
+    }
   }
+  subscription_id = var.azure_subscription_id
 }
 
-resource "azurerm_resource_group" "this" {
-  name     = "rg-${local.az_prefix}"
-  location = var.azure_location
-  tags = {
-    project = var.project_name
-    tier    = "stateful+ingress"
-  }
+resource "azurerm_resource_group" "r1" {
+  name     = "${var.project_name}-az-r1"
+  location = var.azure_location_1
 }
 
-# ---------- Networking ----------
-resource "azurerm_virtual_network" "this" {
-  name                = "vnet-${local.az_prefix}"
+resource "azurerm_resource_group" "r2" {
+  name     = "${var.project_name}-az-r2"
+  location = var.azure_location_2
+}
+
+resource "azurerm_virtual_network" "v1" {
+  name                = "vnet-r1"
+  location            = azurerm_resource_group.r1.location
+  resource_group_name = azurerm_resource_group.r1.name
   address_space       = ["10.10.0.0/16"]
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
 }
 
-resource "azurerm_subnet" "dmz" {
-  name                 = "snet-dmz"
-  resource_group_name  = azurerm_resource_group.this.name
-  virtual_network_name = azurerm_virtual_network.this.name
+resource "azurerm_virtual_network" "v2" {
+  name                = "vnet-r2"
+  location            = azurerm_resource_group.r2.location
+  resource_group_name = azurerm_resource_group.r2.name
+  address_space       = ["10.11.0.0/16"]
+}
+
+resource "azurerm_virtual_network_peering" "p1" {
+  name                         = "peer1"
+  resource_group_name          = azurerm_resource_group.r1.name
+  virtual_network_name         = azurerm_virtual_network.v1.name
+  remote_virtual_network_id    = azurerm_virtual_network.v2.id
+  allow_virtual_network_access = true
+  allow_forwarded_traffic      = true
+}
+
+resource "azurerm_virtual_network_peering" "p2" {
+  name                         = "peer2"
+  resource_group_name          = azurerm_resource_group.r2.name
+  virtual_network_name         = azurerm_virtual_network.v2.name
+  remote_virtual_network_id    = azurerm_virtual_network.v1.id
+  allow_virtual_network_access = true
+  allow_forwarded_traffic      = true
+}
+
+resource "azurerm_subnet" "s1" {
+  name                 = "sub1"
+  resource_group_name  = azurerm_resource_group.r1.name
+  virtual_network_name = azurerm_virtual_network.v1.name
   address_prefixes     = ["10.10.1.0/24"]
 }
 
-resource "azurerm_subnet" "private" {
-  name                 = "snet-private"
-  resource_group_name  = azurerm_resource_group.this.name
-  virtual_network_name = azurerm_virtual_network.this.name
-  address_prefixes     = ["10.10.2.0/24"]
+resource "azurerm_subnet" "s2" {
+  name                 = "sub2"
+  resource_group_name  = azurerm_resource_group.r2.name
+  virtual_network_name = azurerm_virtual_network.v2.name
+  address_prefixes     = ["10.11.1.0/24"]
 }
 
-# ---------- Network Security Groups ----------
-resource "azurerm_network_security_group" "dmz" {
-  name                = "nsg-${local.az_prefix}-dmz"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
+resource "azurerm_public_ip" "app" {
+  name                = "pip-app"
+  location            = azurerm_resource_group.r1.location
+  resource_group_name = azurerm_resource_group.r1.name
+  allocation_method   = "Static"
+  sku                 = "Standard"
+}
 
+resource "azurerm_network_security_group" "nsg1" {
+  name                = "nsg1"
+  location            = azurerm_resource_group.r1.location
+  resource_group_name = azurerm_resource_group.r1.name
   security_rule {
-    name                       = "Allow-SSH-Operator"
+    name                       = "ssh"
     priority                   = 100
     direction                  = "Inbound"
     access                     = "Allow"
@@ -63,230 +87,118 @@ resource "azurerm_network_security_group" "dmz" {
     destination_port_range     = "22"
     destination_address_prefix = "*"
   }
-
   security_rule {
-    name                       = "Allow-Wireguard"
+    name                       = "internal"
     priority                   = 110
     direction                  = "Inbound"
     access                     = "Allow"
-    protocol                   = "Udp"
-    source_address_prefix      = "*"
+    protocol                   = "*"
+    source_address_prefixes    = ["10.10.0.0/16", "10.11.0.0/16"]
     source_port_range          = "*"
-    destination_port_range     = "51820"
+    destination_port_range     = "*"
     destination_address_prefix = "*"
   }
 }
 
-resource "azurerm_network_security_group" "private" {
-  name                = "nsg-${local.az_prefix}-private"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
-
-  # Allow all intra-VNet traffic (default in Azure but expressed explicitly for auditability).
+resource "azurerm_network_security_group" "nsg2" {
+  name                = "nsg2"
+  location            = azurerm_resource_group.r2.location
+  resource_group_name = azurerm_resource_group.r2.name
   security_rule {
-    name                       = "Allow-VNet-East-West"
-    priority                   = 100
+    name                       = "internal"
+    priority                   = 110
     direction                  = "Inbound"
     access                     = "Allow"
     protocol                   = "*"
-    source_address_prefix      = "VirtualNetwork"
+    source_address_prefixes    = ["10.10.0.0/16", "10.11.0.0/16"]
     source_port_range          = "*"
     destination_port_range     = "*"
-    destination_address_prefix = "VirtualNetwork"
-  }
-
-  # Public HTTP/HTTPS into Nginx ingress on app-node (rule applies to NIC level via association).
-  security_rule {
-    name                       = "Allow-HTTP-Public"
-    priority                   = 200
-    direction                  = "Inbound"
-    access                     = "Allow"
-    protocol                   = "Tcp"
-    source_address_prefix      = "Internet"
-    source_port_range          = "*"
-    destination_port_ranges    = ["80", "443"]
     destination_address_prefix = "*"
   }
 }
 
-resource "azurerm_subnet_network_security_group_association" "dmz" {
-  subnet_id                 = azurerm_subnet.dmz.id
-  network_security_group_id = azurerm_network_security_group.dmz.id
+resource "azurerm_subnet_network_security_group_association" "a1" {
+  subnet_id                 = azurerm_subnet.s1.id
+  network_security_group_id = azurerm_network_security_group.nsg1.id
 }
 
-resource "azurerm_subnet_network_security_group_association" "private" {
-  subnet_id                 = azurerm_subnet.private.id
-  network_security_group_id = azurerm_network_security_group.private.id
+resource "azurerm_subnet_network_security_group_association" "a2" {
+  subnet_id                 = azurerm_subnet.s2.id
+  network_security_group_id = azurerm_network_security_group.nsg2.id
 }
 
-# ---------- Public IPs ----------
-resource "azurerm_public_ip" "bastion" {
-  name                = "pip-${local.az_prefix}-bastion"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
-  allocation_method   = "Static"
-  sku                 = "Standard"
+locals {
+  az_vms = {
+    app     = { rg = azurerm_resource_group.r1, sub = azurerm_subnet.s1.id, pip = azurerm_public_ip.app.id, disks = { monitor = { lun = 0, size = 16 } } }
+    db      = { rg = azurerm_resource_group.r1, sub = azurerm_subnet.s1.id, pip = null, disks = { pgsql = { lun = 0, size = 16 }, mongo = { lun = 1, size = 16 }, redis = { lun = 2, size = 16 } } }
+    kafka   = { rg = azurerm_resource_group.r2, sub = azurerm_subnet.s2.id, pip = null, disks = { jbod0 = { lun = 0, size = 16 }, jbod1 = { lun = 1, size = 16 }, etcd = { lun = 2, size = 16 } } }
+    storage = { rg = azurerm_resource_group.r2, sub = azurerm_subnet.s2.id, pip = null, disks = { raid0 = { lun = 0, size = 16 }, raid1 = { lun = 1, size = 16 }, raid2 = { lun = 2, size = 16 } } }
+  }
+  az_disks_flat = flatten([
+    for vm_k, vm_v in local.az_vms : [
+      for d_k, d_v in vm_v.disks : {
+        vm   = vm_k
+        disk = d_k
+        lun  = d_v.lun
+        size = d_v.size
+        rg   = vm_v.rg
+      }
+    ]
+  ])
 }
 
-resource "azurerm_public_ip" "app" {
-  name                = "pip-${local.az_prefix}-app"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
-  allocation_method   = "Static"
-  sku                 = "Standard"
-}
-
-# ---------- NICs ----------
-resource "azurerm_network_interface" "bastion" {
-  name                = "nic-${local.az_prefix}-bastion"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
-
+resource "azurerm_network_interface" "nics" {
+  for_each            = local.az_vms
+  name                = "nic-${each.key}"
+  location            = each.value.rg.location
+  resource_group_name = each.value.rg.name
   ip_configuration {
-    name                          = "ipconfig"
-    subnet_id                     = azurerm_subnet.dmz.id
+    name                          = "internal"
+    subnet_id                     = each.value.sub
     private_ip_address_allocation = "Dynamic"
-    public_ip_address_id          = azurerm_public_ip.bastion.id
+    public_ip_address_id          = each.value.pip
   }
 }
 
-resource "azurerm_network_interface" "app" {
-  name                = "nic-${local.az_prefix}-app"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
-
-  ip_configuration {
-    name                          = "ipconfig"
-    subnet_id                     = azurerm_subnet.private.id
-    private_ip_address_allocation = "Dynamic"
-    public_ip_address_id          = azurerm_public_ip.app.id
-  }
-}
-
-resource "azurerm_network_interface" "db" {
-  name                = "nic-${local.az_prefix}-db"
-  location            = azurerm_resource_group.this.location
-  resource_group_name = azurerm_resource_group.this.name
-
-  ip_configuration {
-    name                          = "ipconfig"
-    subnet_id                     = azurerm_subnet.private.id
-    private_ip_address_allocation = "Dynamic"
-  }
-}
-
-# ---------- VMs ----------
-resource "azurerm_linux_virtual_machine" "bastion" {
-  name                            = "${local.az_prefix}-bastion"
-  resource_group_name             = azurerm_resource_group.this.name
-  location                        = azurerm_resource_group.this.location
-  size                            = "Standard_B1s"
-  admin_username                  = var.vm_admin_user
-  disable_password_authentication = true
-  network_interface_ids           = [azurerm_network_interface.bastion.id]
-
-  admin_ssh_key {
-    username   = var.vm_admin_user
-    public_key = file(pathexpand(var.ssh_public_key_path))
-  }
-
-  os_disk {
-    caching              = "ReadWrite"
-    storage_account_type = "Standard_LRS"
-  }
-
-  source_image_reference {
-    publisher = "Canonical"
-    offer     = "0001-com-ubuntu-server-jammy"
-    sku       = "22_04-lts-gen2"
-    version   = "latest"
-  }
-}
-
-resource "azurerm_linux_virtual_machine" "app" {
-  name                            = "${local.az_prefix}-app"
-  resource_group_name             = azurerm_resource_group.this.name
-  location                        = azurerm_resource_group.this.location
+resource "azurerm_linux_virtual_machine" "vms" {
+  for_each                        = local.az_vms
+  name                            = "az-${each.key}"
+  resource_group_name             = each.value.rg.name
+  location                        = each.value.rg.location
   size                            = var.azure_vm_size
   admin_username                  = var.vm_admin_user
   disable_password_authentication = true
-  network_interface_ids           = [azurerm_network_interface.app.id]
-
+  network_interface_ids           = [azurerm_network_interface.nics[each.key].id]
   admin_ssh_key {
     username   = var.vm_admin_user
     public_key = file(pathexpand(var.ssh_public_key_path))
   }
-
   os_disk {
     caching              = "ReadWrite"
     storage_account_type = "Premium_LRS"
   }
-
   source_image_reference {
-    publisher = "Canonical"
     offer     = "0001-com-ubuntu-server-jammy"
+    publisher = "Canonical"
     sku       = "22_04-lts-gen2"
     version   = "latest"
   }
 }
 
-resource "azurerm_managed_disk" "app_data" {
-  name                 = "disk-${local.az_prefix}-app-data"
-  location             = azurerm_resource_group.this.location
-  resource_group_name  = azurerm_resource_group.this.name
+resource "azurerm_managed_disk" "disks" {
+  for_each             = { for d in local.az_disks_flat : "${d.vm}-${d.disk}" => d }
+  name                 = "disk-${each.key}"
+  location             = each.value.rg.location
+  resource_group_name  = each.value.rg.name
   storage_account_type = "Premium_LRS"
   create_option        = "Empty"
-  disk_size_gb         = 32
+  disk_size_gb         = each.value.size
 }
 
-resource "azurerm_virtual_machine_data_disk_attachment" "app_data" {
-  managed_disk_id    = azurerm_managed_disk.app_data.id
-  virtual_machine_id = azurerm_linux_virtual_machine.app.id
-  lun                = 0
-  caching            = "ReadWrite"
-}
-
-resource "azurerm_linux_virtual_machine" "db" {
-  name                            = "${local.az_prefix}-db"
-  resource_group_name             = azurerm_resource_group.this.name
-  location                        = azurerm_resource_group.this.location
-  size                            = var.azure_vm_size
-  admin_username                  = var.vm_admin_user
-  disable_password_authentication = true
-  network_interface_ids           = [azurerm_network_interface.db.id]
-
-  admin_ssh_key {
-    username   = var.vm_admin_user
-    public_key = file(pathexpand(var.ssh_public_key_path))
-  }
-
-  os_disk {
-    caching              = "ReadWrite"
-    storage_account_type = "Premium_LRS"
-  }
-
-  source_image_reference {
-    publisher = "Canonical"
-    offer     = "0001-com-ubuntu-server-jammy"
-    sku       = "22_04-lts-gen2"
-    version   = "latest"
-  }
-}
-
-resource "azurerm_managed_disk" "db_data" {
-  for_each             = local.az_db_data_disks
-  name                 = "disk-${local.az_prefix}-db-${each.key}"
-  location             = azurerm_resource_group.this.location
-  resource_group_name  = azurerm_resource_group.this.name
-  storage_account_type = "Premium_LRS"
-  create_option        = "Empty"
-  disk_size_gb         = each.value.size_gb
-}
-
-resource "azurerm_virtual_machine_data_disk_attachment" "db_data" {
-  for_each           = local.az_db_data_disks
-  managed_disk_id    = azurerm_managed_disk.db_data[each.key].id
-  virtual_machine_id = azurerm_linux_virtual_machine.db.id
+resource "azurerm_virtual_machine_data_disk_attachment" "atts" {
+  for_each           = { for d in local.az_disks_flat : "${d.vm}-${d.disk}" => d }
+  managed_disk_id    = azurerm_managed_disk.disks[each.key].id
+  virtual_machine_id = azurerm_linux_virtual_machine.vms[each.value.vm].id
   lun                = each.value.lun
   caching            = "ReadWrite"
 }
