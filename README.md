@@ -1,4 +1,4 @@
-# 🛡️ Project Aegis: B2B Reconciliation & Ledger Platform
+# 🛡️ Project Aegis: B2B Reconciliation & Ledger Platform.
 
 > **Статус:** Phase 0 (Infrastructure & Hygiene) завершена. Переходим к Phase 1 (Прототип приложения).
 
