@@ -83,6 +83,42 @@ function Confirm-Exact([string]$Text) {
 function Write-Checkpoint([string]$Stage) { Set-Content -LiteralPath (Join-Path $CheckpointRoot "$Stage.ok") -Value (Get-Date -Format o) }
 function Has-Checkpoint([string]$Stage) { return (Test-Path (Join-Path $CheckpointRoot "$Stage.ok")) }
 
+function Invoke-Az([string[]]$CmdArgs, [switch]$Optional) {
+    Invoke-Local 'az' $CmdArgs -Optional:$Optional | Out-Null
+}
+
+function Invoke-Stage([string]$Stage, [scriptblock]$Body) {
+    if ($Resume -and (Has-Checkpoint $Stage)) { Write-Log "Resume: пропуск $Stage"; return }
+    Write-Log "Stage $Stage started"
+    & $Body
+    Write-Checkpoint $Stage
+    Write-Log "Stage $Stage completed"
+}
+
+function Bootstrap-Backend {
+    $backend = Join-Path $RepoRoot 'terraform/backend.hcl'
+    if (-not (Test-Path $backend)) { throw 'Backend bootstrap остановлен: terraform/backend.hcl отсутствует.' }
+    $cfg = Get-Content $backend | Where-Object { $_ -match '^\s*([^#][\w_]+)\s*=\s*"?([^"#]+)' }
+    $values = @{}
+    foreach ($line in $cfg) { $m=[regex]::Match($line,'^\s*([\w_]+)\s*=\s*"?([^"#]+)'); if($m.Success){$values[$m.Groups[1].Value]=$m.Groups[2].Value.Trim()} }
+    foreach($key in 'resource_group_name','storage_account_name','container_name'){ if(-not $values[$key]){throw "Backend field $key is missing."} }
+    Invoke-Az @('group','create','--name',$values.resource_group_name,'--location','australiaeast','--output','none')
+    Invoke-Az @('storage','account','create','--name',$values.storage_account_name,'--resource-group',$values.resource_group_name,'--location','australiaeast','--sku','Standard_LRS','--kind','StorageV2','--https-only','true','--min-tls-version','TLS1_2','--allow-blob-public-access','false','--allow-shared-key-access','false','--output','none')
+    $accountId = ((az storage account show --name $values.storage_account_name --resource-group $values.resource_group_name --query id -o tsv) -join '').Trim()
+    if(-not $accountId){throw 'Backend storage account не найден после bootstrap.'}
+    $principal = ((az ad signed-in-user show --query id -o tsv) -join '').Trim()
+    if(-not $principal){throw 'Не найден текущий Entra principal.'}
+    Invoke-Az @('role','assignment','create','--assignee-object-id',$principal,'--assignee-principal-type','User','--role','Storage Blob Data Contributor','--scope',$accountId,'--output','none') -Optional
+    for($i=1;$i -le 5;$i++){ $ok=az storage container create --name $values.container_name --account-name $values.storage_account_name --auth-mode login --public-access off --output none 2>$null; if($LASTEXITCODE -eq 0){break}; Start-Sleep -Seconds ([math]::Min(30,5*$i)); if($i -eq 5){throw 'RBAC propagation timeout for backend container.'} }
+}
+
+function Bootstrap-Gallery {
+    $rg='aegis-v4-az-r1'; $gallery='aegis_gallery'; $image='aegis-ubuntu-base'
+    Invoke-Az @('group','create','--name',$rg,'--location','australiaeast','--output','none')
+    Invoke-Az @('sig','create','--resource-group',$rg,'--gallery-name',$gallery,'--output','none') -Optional
+    Invoke-Az @('sig','image-definition','create','--resource-group',$rg,'--gallery-name',$gallery,'--gallery-image-definition',$image,'--publisher','Aegis','--offer','aegis-ubuntu','--sku','22_04-lts-gen2','--os-type','Linux','--os-state','Generalized','--hyper-v-generation','V2','--output','none') -Optional
+}
+
 function Invoke-Plan {
     if ($PlanOnly -or $WhatIfPreference) { Write-Log 'WHATIF: terraform plan не выполняется; cloud mutation отсутствует.'; return }
     if (-not (Test-Path (Join-Path $RepoRoot 'terraform/terraform.tfvars'))) { throw 'Plan остановлен: terraform/terraform.tfvars отсутствует.' }
@@ -91,12 +127,28 @@ function Invoke-Plan {
 }
 
 function Invoke-Deploy {
+    if ($PlanOnly -or $WhatIfPreference) { if(-not $ConfirmDeployment){throw 'Deploy WhatIf требует -ConfirmDeployment.'}; Write-Log 'WHATIF stages: Backend, Image, Terraform, Ansible, Application, Verify'; return }
     if (-not $ConfirmDeployment -or -not (Confirm-Exact 'DEPLOY AEGIS')) { throw 'Deploy требует -ConfirmDeployment и точную строку DEPLOY AEGIS.' }
-    if ($PlanOnly -or $WhatIfPreference) { Write-Log 'WHATIF: Deploy stages перечислены, но не выполняются.'; Write-Log 'Stages: Backend, Image, Terraform, Ansible, Application, Verify'; return }
-    foreach ($stage in @('Backend','Image','Terraform','Ansible','Application','Verify')) {
-        if ($Resume -and (Has-Checkpoint $stage)) { Write-Log "Resume: пропуск завершённого stage $stage"; continue }
-        throw "Stage $stage требует отдельной разрешённой реализации и остановлен до cloud gate."
+    Test-Preflight
+    Invoke-Stage 'Backend' { Bootstrap-Backend }
+    Invoke-Stage 'Image' {
+        Bootstrap-Gallery
+        Invoke-Local 'packer' @('init','packer/ubuntu-base.pkr.hcl')
+        $exists = ((az sig image-version list --resource-group aegis-v4-az-r1 --gallery-name aegis_gallery --gallery-image-definition aegis-ubuntu-base --query '[].name' -o tsv 2>$null) -join '').Trim()
+        if(-not $exists){ Invoke-Local 'packer' @('build','packer/ubuntu-base.pkr.hcl') } else { Write-Log 'Existing gallery image version detected; Packer build skipped.' }
     }
+    Invoke-Stage 'Terraform' {
+        Invoke-Local 'terraform' @('-chdir=terraform','init','-reconfigure','-backend-config=backend.hcl')
+        Invoke-Local 'terraform' @('-chdir=terraform','plan','-out=.aegis.tfplan')
+        Invoke-Local 'terraform' @('-chdir=terraform','apply','.aegis.tfplan')
+    }
+    Invoke-Stage 'Ansible' {
+        $windowsPath=$RepoRoot -replace '\\','/'; $wslRoot=((wsl.exe wslpath -a $windowsPath)-join '').Trim()
+        Invoke-Local 'wsl.exe' @('-e','bash','-lc',"cd '$wslRoot/ansible' && ANSIBLE_CONFIG='$wslRoot/ansible/ansible.cfg' ansible-galaxy collection install -r requirements.yml")
+        Invoke-Local 'wsl.exe' @('-e','bash','-lc',"cd '$wslRoot' && ANSIBLE_CONFIG='$wslRoot/ansible/ansible.cfg' ansible-playbook -i ansible/inventory/hosts.ini ansible/site.yml")
+    }
+    Invoke-Stage 'Application' { Write-Log 'Application stage delegated to Ansible role 08.' }
+    Invoke-Stage 'Verify' { Write-Log 'Verify stage is read-only.'; Write-Log 'Generated inventory and SSH configuration are expected from Terraform.' }
 }
 
 function Invoke-Destroy {

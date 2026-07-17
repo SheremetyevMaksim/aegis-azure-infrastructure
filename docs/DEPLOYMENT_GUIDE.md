@@ -1,6 +1,10 @@
 # Deployment Guide
 
-Deployment пока не выполнялся.
+Deployment пока не выполнялся. После проверки и явного подтверждения единственная команда:
+
+`.\scripts\aegis.ps1 -Action Deploy -ConfirmDeployment`
+
+Скрипт интерактивно требует точную строку `DEPLOY AEGIS`.
 
 1. Установить PowerShell, Azure CLI, Terraform, Packer и WSL2/Ansible.
 2. Выполнить `az login` и безопасно проверить `az account show --query state`.
@@ -11,6 +15,8 @@ Deployment пока не выполнялся.
 6. Через `scripts/aegis.ps1` пройти WSL2/Ansible stage и application stage.
 7. Verify проверяет только объявленные read-only evidence.
 
-Команды: `.scriptsaegis.ps1 -Action Preflight`, `-Action Plan -PlanOnly`,
-`-Action Deploy -ConfirmDeployment`, `-Action Verify`, `-Action Status`.
+Перед запуском: `.\scripts\aegis.ps1 -Action Preflight`. Для безопасного просмотра:
+`.\scripts\aegis.ps1 -Action Deploy -ConfirmDeployment -WhatIf`.
+После подтверждения команда Deploy выполняет Backend → Image → Terraform →
+Ansible → Application → Verify с checkpoint/resume.
 Destroy имеет отдельный gate и не является частью Deploy.
