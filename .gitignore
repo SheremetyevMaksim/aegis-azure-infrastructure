@@ -1,2 +1,11 @@
 .idea/
 terraform/*.tfplan
+
+# Local runtime credentials; keep the safe template below versioned.
+.env
+.env.local
+.env.*.local
+*.secret
+*.secrets
+
+.aegis/

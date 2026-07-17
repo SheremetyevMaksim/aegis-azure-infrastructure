@@ -1,6 +1,6 @@
 .terraform/
-.terraform.lock.hcl
 terraform.tfvars
+backend.hcl
 *.tfstate
 *.tfstate.backup
 .generated/

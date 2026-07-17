@@ -1,0 +1,11 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "Aegis — Preflight", "type": "shell", "command": "pwsh -NoProfile -File scripts/aegis.ps1 -Action Preflight", "problemMatcher": [] },
+    { "label": "Aegis — Plan", "type": "shell", "command": "pwsh -NoProfile -File scripts/aegis.ps1 -Action Plan -PlanOnly", "problemMatcher": [] },
+    { "label": "Aegis — Demo Deploy", "type": "shell", "command": "pwsh -NoProfile -File scripts/aegis.ps1 -Action Deploy -ConfirmDeployment", "problemMatcher": [] },
+    { "label": "Aegis — Verify", "type": "shell", "command": "pwsh -NoProfile -File scripts/aegis.ps1 -Action Verify", "problemMatcher": [] },
+    { "label": "Aegis — Status", "type": "shell", "command": "pwsh -NoProfile -File scripts/aegis.ps1 -Action Status", "problemMatcher": [] },
+    { "label": "Aegis — Destroy", "type": "shell", "command": "pwsh -NoProfile -File scripts/aegis.ps1 -Action Destroy -ConfirmDestroy", "problemMatcher": [] }
+  ]
+}

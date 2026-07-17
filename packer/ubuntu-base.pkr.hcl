@@ -27,6 +27,26 @@ variable "tenant_id" {
   default = env("ARM_TENANT_ID")
 }
 
+variable "location" {
+  type    = string
+  default = "australiaeast"
+}
+
+variable "image_resource_group" {
+  type    = string
+  default = "aegis-v4-az-r1"
+}
+
+variable "gallery_name" {
+  type    = string
+  default = "aegis_gallery"
+}
+
+variable "image_name" {
+  type    = string
+  default = "aegis-ubuntu-base"
+}
+
 source "azure-arm" "ubuntu" {
   # Auth: либо service principal через ARM_CLIENT_ID/ARM_CLIENT_SECRET/ARM_TENANT_ID,
   # либо `az login`-идентичность через use_azure_cli_auth (требует az CLI на хосте).
@@ -38,16 +58,16 @@ source "azure-arm" "ubuntu" {
   tenant_id       = var.tenant_id
 
   shared_image_gallery_destination {
-    subscription         = var.subscription_id
-    resource_group       = "aegis-v4-az-r1"
-    gallery_name         = "aegis_gallery"
-    image_name           = "aegis-ubuntu-base"
-    image_version        = "1.0.{{timestamp}}"
-    replication_regions  = ["australiaeast", "australiasoutheast", "southeastasia"]
+    subscription        = var.subscription_id
+    resource_group      = var.image_resource_group
+    gallery_name        = var.gallery_name
+    image_name          = var.image_name
+    image_version       = "1.0.{{timestamp}}"
+    replication_regions = ["australiaeast", "australiasoutheast", "southeastasia"]
   }
 
-  managed_image_name                = "aegis-base-{{timestamp}}"
-  managed_image_resource_group_name = "aegis-v4-az-r1"
+  managed_image_name                = "${var.image_name}-base-{{timestamp}}"
+  managed_image_resource_group_name = var.image_resource_group
 
   os_type         = "Linux"
   image_publisher = "Canonical"
@@ -59,8 +79,8 @@ source "azure-arm" "ubuntu" {
     role    = "base"
   }
 
-  vm_size                           = "Standard_D2s_v5"
-  location                          = "southeastasia"
+  vm_size  = "Standard_D2s_v5"
+  location = var.location
 }
 
 build {

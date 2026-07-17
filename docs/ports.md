@@ -44,7 +44,7 @@ related:
 
 | Порт | Proto | Сервис | Узел | Источник | Anchor |
 |---|---|---|---|---|---|
-| 51820 | UDP | WireGuard | все | `azure_nodes` (peers) | <a id="wireguard-51820"></a>`#wireguard-51820` |
+| 51820 | UDP | WireGuard | VNet CIDR | `azure_nodes` (peers) | <a id="wireguard-51820"></a>`#wireguard-51820` |
 
 ## Зарезервировано на будущее (не открывать сейчас)
 
@@ -57,7 +57,7 @@ related:
 
 ## Где правила реально применяются
 
-- **NSG (Azure)**: `terraform/azure.tf`, ресурс `azurerm_network_security_group.nsg1` и `nsg_internal`.
+- **NSG (Azure)**: `terraform/azure.tf`, ресурсы `nsg1` и `nsg_internal`, назначенные на NIC.
 - **UFW (Ubuntu)**: `ansible/roles/03-security/tasks/main.yml` — правила по группам.
 
 ## Принципы

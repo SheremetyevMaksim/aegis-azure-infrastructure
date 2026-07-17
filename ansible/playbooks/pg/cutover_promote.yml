@@ -19,7 +19,7 @@
     slave_wg_ip: "10.100.0.{{ groups['azure_nodes'].index(groups['db_nodes'][0]) + 10 }}"
     pg_app_user: aegis
     pg_app_db: aegis
-    pg_app_password: aegis_dev_only
+    pg_app_password: "{{ aegis_pg_password }}"
     # Сервисы которые пишут в PG — стопаем перед promote чтоб не было in-flight INSERT'ов.
     pg_writer_services:
       - tx-writer

@@ -266,7 +266,7 @@ sudo systemctl start postgresql
 -    container_name: postgres
 -    environment:
 -      - POSTGRES_USER=aegis
--      - POSTGRES_PASSWORD=aegis_dev_only
+-      - POSTGRES_PASSWORD=<demo-password>
 -      - POSTGRES_DB=aegis
 -    volumes:
 -      - pgdata:/var/lib/postgresql/data
@@ -278,7 +278,7 @@ sudo systemctl start postgresql
 +      - POSTGRES_HOST=10.100.0.11
        - POSTGRES_PORT=5432
        - POSTGRES_USER=aegis
--      - POSTGRES_PASSWORD=aegis_dev_only
+-      - POSTGRES_PASSWORD=<demo-password>
 +      - POSTGRES_PASSWORD={{ pg_aegis_password }}     # из ansible vault
        - POSTGRES_DB=aegis
      depends_on:
@@ -331,7 +331,7 @@ ansible-playbook site.yml --ask-vault-pass
 В compose-контексте — пароль передавать через env-vars из `terraform/inventory.tf`, либо через отдельный `.env` (gitignored), либо переходить на `azurerm_key_vault` (но это отдельный эпик EP-006).
 
 **Acceptance:**
-- `git grep -i 'aegis_dev_only\|aegis_password = '` ничего не находит в plain-text.
+- `git grep -i '<demo-password>\|aegis_password = '` ничего не находит в plain-text.
 - `ansible-playbook site.yml` без `--ask-vault-pass` падает с `Decryption failed`.
 - ledger-api продолжает работать.
 

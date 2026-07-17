@@ -1,0 +1,6 @@
+# Copy to backend.hcl after the Entra-only backend bootstrap has been approved.
+resource_group_name  = "<backend-resource-group>"
+storage_account_name = "<globally-unique-storage-account>"
+container_name       = "<state-container>"
+key                  = "<state-blob-key>"
+use_azuread_auth     = true

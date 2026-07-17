@@ -137,7 +137,7 @@ resource "azurerm_network_security_group" "nsg1" {
     direction                  = "Inbound"
     access                     = "Allow"
     protocol                   = "Tcp"
-    source_address_prefix      = "*"
+    source_address_prefix      = var.operator_ip
     source_port_range          = "*"
     destination_port_range     = "22"
     destination_address_prefix = "*"
@@ -148,58 +148,81 @@ resource "azurerm_network_security_group" "nsg1" {
     direction                  = "Inbound"
     access                     = "Allow"
     protocol                   = "Tcp"
-    source_address_prefix      = "*"
+    source_address_prefix      = var.operator_ip
     source_port_range          = "*"
     destination_port_range     = "3000"
     destination_address_prefix = "*"
   }
   security_rule {
-    name                       = "internal"
+    name                       = "http"
     priority                   = 110
     direction                  = "Inbound"
     access                     = "Allow"
-    protocol                   = "*"
-    source_address_prefixes    = ["10.0.0.0/8"]
+    protocol                   = "Tcp"
+    source_address_prefix      = "*"
     source_port_range          = "*"
-    destination_port_range     = "*"
+    destination_port_range     = "80"
+    destination_address_prefix = "*"
+  }
+  security_rule {
+    name                       = "https"
+    priority                   = 115
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_address_prefix      = "*"
+    source_port_range          = "*"
+    destination_port_range     = "443"
+    destination_address_prefix = "*"
+  }
+  security_rule {
+    name                       = "wireguard"
+    priority                   = 120
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Udp"
+    source_address_prefixes    = local.aegis_vnet_cidrs
+    source_port_range          = "*"
+    destination_port_range     = "51820"
     destination_address_prefix = "*"
   }
 }
 
 resource "azurerm_network_security_group" "nsg_internal" {
-  for_each            = { r2 = azurerm_resource_group.r2, r3 = azurerm_resource_group.r3 }
+  for_each            = { r1 = azurerm_resource_group.r1, r2 = azurerm_resource_group.r2, r3 = azurerm_resource_group.r3 }
   name                = "nsg-${each.key}"
   location            = each.value.location
   resource_group_name = each.value.name
   security_rule {
-    name                       = "internal"
+    name                       = "ssh-from-vnet"
     priority                   = 110
     direction                  = "Inbound"
     access                     = "Allow"
-    protocol                   = "*"
-    source_address_prefixes    = ["10.0.0.0/8"]
+    protocol                   = "Tcp"
+    source_address_prefixes    = local.aegis_vnet_cidrs
     source_port_range          = "*"
-    destination_port_range     = "*"
+    destination_port_range     = "22"
+    destination_address_prefix = "*"
+  }
+  security_rule {
+    name                       = "wireguard"
+    priority                   = 120
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Udp"
+    source_address_prefixes    = local.aegis_vnet_cidrs
+    source_port_range          = "*"
+    destination_port_range     = "51820"
     destination_address_prefix = "*"
   }
 }
 
-resource "azurerm_subnet_network_security_group_association" "a1" {
-  subnet_id                 = azurerm_subnet.s1.id
-  network_security_group_id = azurerm_network_security_group.nsg1.id
-}
-
-resource "azurerm_subnet_network_security_group_association" "a2" {
-  subnet_id                 = azurerm_subnet.s2.id
-  network_security_group_id = azurerm_network_security_group.nsg_internal["r2"].id
-}
-
-resource "azurerm_subnet_network_security_group_association" "a3" {
-  subnet_id                 = azurerm_subnet.s3.id
-  network_security_group_id = azurerm_network_security_group.nsg_internal["r3"].id
-}
-
 locals {
+  aegis_vnet_cidrs = sort(tolist(setunion(
+    azurerm_virtual_network.v1.address_space,
+    azurerm_virtual_network.v2.address_space,
+    azurerm_virtual_network.v3.address_space
+  )))
   az_vms = {
     app     = { rg = azurerm_resource_group.r1, sub = azurerm_subnet.s1.id, pip = azurerm_public_ip.app.id, disks = { monitor = { lun = 10, size = 16 } } }
     db      = { rg = azurerm_resource_group.r1, sub = azurerm_subnet.s1.id, pip = null, disks = { pgsql = { lun = 10, size = 16 }, mongo = { lun = 11, size = 16 }, redis = { lun = 12, size = 16 } } }
@@ -233,6 +256,18 @@ resource "azurerm_network_interface" "nics" {
     public_ip_address_id          = each.value.pip
   }
 }
+
+resource "azurerm_network_interface_security_group_association" "app" {
+  network_interface_id      = azurerm_network_interface.nics["app"].id
+  network_security_group_id = azurerm_network_security_group.nsg1.id
+}
+
+resource "azurerm_network_interface_security_group_association" "private" {
+  for_each = { db = "r1", kafka = "r2", etcd = "r2", storage = "r3" }
+
+  network_interface_id      = azurerm_network_interface.nics[each.key].id
+  network_security_group_id = azurerm_network_security_group.nsg_internal[each.value].id
+}
 data "azurerm_shared_image_version" "latest" {
   name                = "latest"
   image_name          = "aegis-ubuntu-base"
@@ -243,11 +278,11 @@ data "azurerm_shared_image_version" "latest" {
 resource "azurerm_linux_virtual_machine" "vms" {
   for_each = local.az_vms
 
-  name                = "az-${each.key}"
-  resource_group_name = each.value.rg.name
-  location            = each.value.rg.location
-  size                = var.azure_vm_size
-  admin_username      = var.vm_admin_user
+  name                            = "az-${each.key}"
+  resource_group_name             = each.value.rg.name
+  location                        = each.value.rg.location
+  size                            = var.azure_vm_size
+  admin_username                  = var.vm_admin_user
   disable_password_authentication = true
   network_interface_ids           = [azurerm_network_interface.nics[each.key].id]
 

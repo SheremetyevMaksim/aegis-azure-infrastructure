@@ -59,11 +59,12 @@ graph LR
 
 | NSG | Применяется к | Inbound rules |
 |---|---|---|
-| `nsg1` | s1 (r1) | SSH (`var.operator_ip`), всё от `10.0.0.0/8` |
-| `nsg-r2` | s2 | всё от `10.0.0.0/8` |
-| `nsg-r3` | s3 | всё от `10.0.0.0/8` |
+| `nsg1` | NIC `az-app` | SSH/Grafana от `var.operator_ip`, HTTP/HTTPS из Internet, WireGuard UDP 51820 из VNet CIDR |
+| `nsg-r1` | NIC `az-db` | SSH и WireGuard UDP 51820 только из VNet CIDR |
+| `nsg-r2` | NIC `az-kafka`, `az-etcd` | SSH и WireGuard UDP 51820 только из VNet CIDR |
+| `nsg-r3` | NIC `az-storage` | SSH и WireGuard UDP 51820 только из VNet CIDR |
 
-> **Замечание:** правило `10.0.0.0/8 → all ports` — широкое. Для capstone оправдано (Zero-Trust обеспечивается WireGuard поверх), но в прод нужно сегментировать по портам — см. [ADR-0004](adr/0004-wireguard-mesh-zero-trust.md).
+> NSG назначаются на NIC, а не на общие подсети: приложение и БД используют одну подсеть r1, но получают разные поверхности доступа. Сервисные порты не публикуются в Azure NSG; межсервисный доступ контролируется WireGuard и UFW.
 
 ## 5. Public-facing surface
 

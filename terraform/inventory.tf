@@ -78,8 +78,8 @@ resource "local_file" "ssh_config" {
 
 resource "local_file" "hv_az_app" {
   filename = "../ansible/inventory/host_vars/az-app.yml"
-  content  = yamlencode({
-    aegis_cloud = "azure",
+  content = yamlencode({
+    aegis_cloud  = "azure",
     aegis_region = azurerm_resource_group.r1.location,
     aegis_data_devices = [
       { name = "monitor", lun = 10, fs = "xfs", mount = "/var/lib/victoria-metrics-data" }
@@ -90,8 +90,8 @@ resource "local_file" "hv_az_app" {
 
 resource "local_file" "hv_az_db" {
   filename = "../ansible/inventory/host_vars/az-db.yml"
-  content  = yamlencode({
-    aegis_cloud = "azure",
+  content = yamlencode({
+    aegis_cloud  = "azure",
     aegis_region = azurerm_resource_group.r1.location,
     aegis_data_devices = [
       { name = "pgsql", lun = 10, fs = "ext4", mount = "/var/lib/postgresql" },
@@ -104,8 +104,8 @@ resource "local_file" "hv_az_db" {
 
 resource "local_file" "hv_az_kafka" {
   filename = "../ansible/inventory/host_vars/az-kafka.yml"
-  content  = yamlencode({
-    aegis_cloud = "azure",
+  content = yamlencode({
+    aegis_cloud  = "azure",
     aegis_region = azurerm_resource_group.r2.location,
     aegis_data_devices = [
       { name = "kafka_jbod0", lun = 10, fs = "xfs", mount = "/var/lib/kafka/data0" },
@@ -117,8 +117,8 @@ resource "local_file" "hv_az_kafka" {
 
 resource "local_file" "hv_az_etcd" {
   filename = "../ansible/inventory/host_vars/az-etcd.yml"
-  content  = yamlencode({
-    aegis_cloud = "azure",
+  content = yamlencode({
+    aegis_cloud  = "azure",
     aegis_region = azurerm_resource_group.r2.location,
     aegis_data_devices = [
       { name = "etcd", lun = 10, fs = "ext4", mount = "/var/lib/etcd" }
@@ -129,8 +129,8 @@ resource "local_file" "hv_az_etcd" {
 
 resource "local_file" "hv_az_storage" {
   filename = "../ansible/inventory/host_vars/az-storage.yml"
-  content  = yamlencode({
-    aegis_cloud = "azure",
+  content = yamlencode({
+    aegis_cloud  = "azure",
     aegis_region = azurerm_resource_group.r3.location,
     aegis_data_devices = [
       { name = "backups", dev = "/dev/md0", fs = "xfs", mount = "/mnt/backups" }

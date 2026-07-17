@@ -87,3 +87,12 @@ ssh -i ~/.ssh/id_ed25519 -J ansible_user@<AZ_APP_PUBLIC_IP> -o StrictHostKeyChec
 > **Полезные UI интерфейсы (через SSH туннель к бастиону):**
 > - **Grafana:** `http://localhost:3000`
 > - **Aegis API (Sandbox):** `http://localhost:8080`
+# Documentation
+
+- [Project Guide](docs/PROJECT_GUIDE.md)
+- [Deployment Guide](docs/DEPLOYMENT_GUIDE.md)
+- [Demo Runbook](docs/DEMO_RUNBOOK.md)
+- [Presentation](docs/PRESENTATION.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Quick Reference](docs/QUICK_REFERENCE.md)
+- [Rollback and Destroy](docs/ROLLBACK_AND_DESTROY.md)
