@@ -302,7 +302,7 @@ sudo systemctl start postgresql
 - На az-db: `psql -U aegis -d aegis -c "SELECT count(*) FROM journal_entries;"` → ≥ 1.
 
 **Риски:**
-- Latency: az-app↔az-db через WG overlay, оба в r1 (southeastasia) — ожидается ~1ms, не проблема.
+- Latency: az-app↔az-db через WG overlay, оба в r1 (australiaeast) — ожидается ~1ms, не проблема.
 - Pool reconnect: asyncpg по дефолту recreate соединений, healthcheck покажет если что-то.
 
 **Dependencies:** PG-1, PG-2, PG-3, PG-4.

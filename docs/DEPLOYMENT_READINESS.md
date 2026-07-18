@@ -1,8 +1,8 @@
 ---
 title: Карта готовности к демонстрационной раскатке
-status: draft
+status: stable
 audience: [ops, reviewers, llm]
-last_verified: 2026-07-17
+last_verified: 2026-07-18
 related:
   - ../CLAUDE.md
   - ../ARCHITECTURE.md
@@ -14,6 +14,10 @@ related:
 ---
 
 # Deployment readiness
+
+> Матрица ниже сохранена как Stage 0 baseline. Фактический результат
+> демонстрационной раскатки и runtime evidence находятся в разделе
+> **Stage 3 deployment results** в конце документа.
 
 ## Контекст и шкала статусов
 
@@ -133,8 +137,9 @@ Nginx/application/monitoring/CI/CD/secrets/rollback gates. Результаты 
 Добавлены `scripts/aegis.ps1` и `.vscode/tasks.json`. Оркестратор содержит
 действия Preflight, Plan, Deploy, Verify, Status и Destroy, checkpoint/resume
 каркас, redacted logs/summary под `.aegis/`, WSL path conversion и явные
-подтверждения `DEPLOY AEGIS`/`DESTROY AEGIS`. PlanOnly/WhatIf не запускает
-Terraform plan и не выполняет cloud mutation; Docker CLI отмечается как optional.
+подтверждения `DEPLOY AEGIS`/`DESTROY AEGIS`. В той Stage 2 ревизии
+PlanOnly/WhatIf ещё не запускал Terraform plan; актуальное Stage 3 поведение
+описано ниже. Docker CLI отмечается как optional.
 
 Локально подтверждены PowerShell parser syntax, tasks JSON и `git diff --check`.
 Preflight остановился на ожидаемом dirty working tree; Deploy/Destroy без
@@ -154,7 +159,33 @@ deployment gate.
 После `terraform fmt -recursive` и `terraform fmt -check -recursive` команда
 `terraform validate` завершилась успешно: **Success! The configuration is valid.**
 
-Повторная Stage 2 проверка: parser и tasks JSON — PASS; Preflight корректно
-остановился на dirty working tree; `Plan -WhatIf` завершён без Terraform plan;
+Повторная историческая Stage 2 проверка: parser и tasks JSON — PASS; Preflight
+корректно остановился на dirty working tree; прежний `Plan -WhatIf` завершён без Terraform plan;
 Deploy без `ConfirmDeployment` и Destroy без `ConfirmDestroy` завершились
 ненулевым кодом. `git diff --check` — PASS.
+
+## Stage 3 deployment results
+
+Демонстрационная инфраструктура **READY** на 2026-07-18:
+
+- Terraform создал пять VM в трёх регионах; r3/storage перенесён в `eastasia`
+  согласно ADR-0008.
+- Backend использует Entra ID; gallery и Packer image version сохранены.
+- Gallery version четырёх основных VM закреплена явным Terraform-параметром;
+  автоматический переход на новый `latest` исключён.
+- Saved migration plan был ограничен пустым r3 scope/peerings; четыре VM были
+  `no-op`. Post-Verify plan завершился `No changes`.
+- Текущий `Action Plan` выполняет online read-only prerequisite checks и
+  сохранённый Terraform plan; preview никогда не вызывает apply/build/import.
+- Generated inventory содержит ровно пять canonical nodes; SSH readiness прошёл
+  для всех узлов.
+- `site.yml` и `deploy.yml` завершились с `failed=0`, `unreachable=0`.
+- `verify.yml` подтвердил WireGuard full mesh, Node Exporter, RAID5/mount,
+  observability services, десять Compose services и allowlisted Nginx
+  health/readiness; прямые app ports привязаны только к loopback, а legacy
+  SimpleHTTP sandbox удалён.
+- Runtime credentials сгенерированы вне репозитория в WSL file mode 0600;
+  значения отсутствуют в Git, Terraform state и deployment output.
+
+Непроизводственные ограничения из Stage 0 (HA, CI/CD, TLS, replication rehearsal)
+остаются roadmap и не блокируют согласованный demonstration scope.

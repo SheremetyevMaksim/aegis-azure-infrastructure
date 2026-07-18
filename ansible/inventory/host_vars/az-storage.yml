@@ -4,8 +4,9 @@
   "fs": "xfs"
   "mount": "/mnt/backups"
   "name": "backups"
+"aegis_immutable_base": false
 "aegis_raid_luns":
 - 10
 - 11
 - 12
-"aegis_region": "australiaeast"
+"aegis_region": "eastasia"

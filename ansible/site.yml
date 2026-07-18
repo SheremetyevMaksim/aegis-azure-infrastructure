@@ -7,6 +7,22 @@
 - name: Common foundation (storage, kernel, mesh, firewall)
   hosts: azure_nodes
   become: yes
+  pre_tasks:
+    # Marketplace fallback применяется только к storage, когда защищённая
+    # gallery image version не реплицирована в выбранный r3.
+    - name: Bootstrap packages for a non-immutable storage image
+      apt:
+        name:
+          - auditd
+          - ca-certificates
+          - lvm2
+          - parted
+          - ufw
+          - wireguard
+          - xfsprogs
+        state: present
+        update_cache: yes
+      when: not (aegis_immutable_base | default(false) | bool)
   roles:
     - 01-storage              # Disks, RAID, LVM, Mounts
     - 02-kernel               # Sysctl, THP, Kernel Modules
@@ -27,14 +43,7 @@
   roles:
     - 06-stateful-tier
 
-# 4. App Sandbox
-- name: App sandbox
-  hosts: app_nodes
-  become: yes
-  roles:
-    - 05-app-sandbox
-
-# 5. Observability: Last step to ensure targets are up
+# 4. Observability: Last step to ensure targets are up
 - name: Observability
   hosts: azure_nodes
   become: yes

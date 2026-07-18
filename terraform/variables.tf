@@ -17,8 +17,18 @@ variable "azure_locations" {
   default = ["australiaeast", "australiasoutheast", "southeastasia"]
 }
 variable "azure_vm_size" { default = "Standard_D2s_v5" }
-variable "azure_image_id" {
-  description = "Custom image ID for the VMs. If null, standard Ubuntu 22.04 is used."
+variable "azure_storage_location" {
+  description = "Optional location override for the unfinished r3 storage tier. Null preserves azure_locations[2]."
   type        = string
   default     = null
+}
+variable "azure_storage_vm_size" {
+  description = "Optional storage-only VM size override. Null preserves azure_vm_size for all five roles."
+  type        = string
+  default     = null
+}
+variable "azure_gallery_image_version" {
+  description = "Compute Gallery image version used by the four immutable-base VMs. Pin an exact deployed version to prevent replacement when a newer version appears."
+  type        = string
+  default     = "latest"
 }

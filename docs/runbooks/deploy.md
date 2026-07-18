@@ -1,8 +1,8 @@
 ---
 title: Runbook — раскатка инфраструктуры с нуля
-status: stable
+status: deprecated
 audience: [ops, llm]
-last_verified: 2026-04-30
+last_verified: 2026-07-18
 related:
   - ../../packer/
   - ../../terraform/
@@ -11,6 +11,12 @@ related:
 ---
 
 # Runbook: Раскатка с нуля (Packer → Terraform → Ansible)
+
+> [!WARNING]
+> Этот документ сохранён как исторический ручной runbook и содержит прежние
+> координаты r3. Для текущей раскатки используйте
+> [Deployment Guide](../DEPLOYMENT_GUIDE.md): r3 storage находится в `eastasia`,
+> а единственный канонический entrypoint — `scripts/aegis.ps1`.
 
 > Полный путь от пустого Azure-аккаунта до 5 настроенных VM с Zero-Trust mesh. Дальнейший шаг — деплой микросервисов: см. [`deploy-services.md`](deploy-services.md).
 
@@ -280,7 +286,7 @@ terraform destroy -auto-approve
 После `terraform destroy` (даже если упал на RG r1) — удалить RG целиком через `az`:
 
 ```bash
-SUB=7c020354-cb51-4f0a-8265-59d8fbbdc041
+SUB=<redacted-guid>
 
 # Удалить все 3 RG (--no-wait → возвращается мгновенно, удаление в фоне)
 az group delete --name aegis-v4-az-r1 --yes --no-wait
@@ -397,7 +403,7 @@ terraform import azurerm_virtual_network_peering.p31 /subscriptions/<sub>/resour
 - С локального клиента `ssh / curl` упирается в `Connection timed out` (не "refused").
 - Сама VM по hairpin-NAT успешно дотягивается до своего же public IP.
 
-Это не баг инфры — public IP получил blackhole-маршрут где-то между ISP оператора и Azure SEA-edge (наблюдалось 2026-05-01 на IP `20.212.9.146`). 
+Это не баг инфры — public IP получил blackhole-маршрут где-то между ISP оператора и Azure SEA-edge (наблюдалось 2026-05-01 на IP `<redacted-ip>`).
 
 **Что попробовать:**
 1. **Подождать 10-30 минут** — иногда маршрут появляется с задержкой.

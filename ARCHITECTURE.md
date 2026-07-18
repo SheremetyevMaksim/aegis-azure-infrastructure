@@ -2,7 +2,7 @@
 title: Архитектура Aegis Capstone
 status: stable
 audience: [contributors, llm, reviewers]
-last_verified: 2026-04-29
+last_verified: 2026-07-18
 related:
   - CLAUDE.md
   - docs/topology.md
@@ -24,7 +24,7 @@ related:
 | `stateful-tier` | `az-db` | r1 | — | PostgreSQL, MongoDB, Redis (изоляция I/O — ADR-0002) |
 | `messaging-tier` | `az-kafka` | r2 (australiasoutheast) | — | Kafka в KRaft, 2 диска JBOD (xfs) |
 | `coordination-tier` | `az-etcd` | r2 | — | etcd, single-node (capstone-компромисс) |
-| `storage-tier` | `az-storage` | r3 (southeastasia) | — | RAID 5 из 3 дисков, бэкапы, DR |
+| `storage-tier` | `az-storage` | r3 (eastasia) | — | RAID 5 из 3 дисков, бэкапы, DR |
 
 Регионы и адресные пространства VNet — см. [docs/topology.md](docs/topology.md).
 
@@ -40,11 +40,11 @@ graph TB
     KAFKA["az-kafka<br/>messaging-tier<br/>Kafka KRaft"]
     ETCD["az-etcd<br/>coordination-tier<br/>etcd"]
   end
-  subgraph r3["Region r3 — southeastasia"]
+  subgraph r3["Region r3 — eastasia"]
     STORAGE["az-storage<br/>storage-tier<br/>RAID5 backups"]
   end
 
-  Internet((Internet)) -->|HTTPS, SSH whitelist| APP
+  Internet((Internet)) -->|HTTP demo health, SSH whitelist| APP
   APP -.WG mesh.- DB
   APP -.WG mesh.- KAFKA
   APP -.WG mesh.- ETCD
@@ -53,11 +53,12 @@ graph TB
   DB -.WG mesh.- ETCD
   DB -.WG mesh.- STORAGE
   KAFKA -.WG mesh.- ETCD
-  KAFKA -.peering missing.- STORAGE
-  ETCD -.peering missing.- STORAGE
+  KAFKA -.WG mesh.- STORAGE
+  ETCD -.WG mesh.- STORAGE
 ```
 
-> **⚠️ Известная проблема:** между r2 и r3 нет VNet peering, поэтому WireGuard endpoint между `kafka`/`etcd` и `storage` недостижим на L3. См. [ADR-0006](docs/adr/0006-r2-r3-peering.md).
+Full-mesh VNet peering и WireGuard связность подтверждены read-only Verify;
+решение r2↔r3 зафиксировано в [ADR-0006](docs/adr/0006-r2-r3-peering.md).
 
 ## 3. Поток данных приложения (целевой)
 
@@ -65,11 +66,10 @@ graph TB
 
 ```mermaid
 graph LR
-  Client -->|HTTPS| Nginx[Nginx<br/>az-app]
-  Nginx --> PaymentAPI[payment-api]
-  PaymentAPI -->|TX| PG[(PostgreSQL)]
-  PaymentAPI -->|cache idempotency| Redis[(Redis)]
-  PaymentAPI -->|emit| Kafka[(Kafka)]
+  Client -->|HTTP demo health| Nginx[Nginx<br/>az-app]
+  Nginx --> LedgerAPI[ledger-api]
+  LedgerAPI -->|TX| PG[(PostgreSQL)]
+  LedgerAPI -->|future event| Kafka[(Kafka)]
 
   Kafka --> Ledger[ledger-worker]
   Kafka --> Fraud[fraud-detector]

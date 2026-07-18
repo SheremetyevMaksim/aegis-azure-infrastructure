@@ -2,7 +2,7 @@
 title: Каталог портов (SSOT)
 status: stable
 audience: [ops, llm, contributors]
-last_verified: 2026-04-29
+last_verified: 2026-07-18
 related:
   - ansible/roles/03-security/tasks/main.yml
   - terraform/azure.tf
@@ -17,9 +17,13 @@ related:
 | Порт | Proto | Цель | Источник | Узел | Anchor |
 |---|---|---|---|---|---|
 | 22 | TCP | SSH (whitelisted) | `var.operator_ip` | `az-app` | <a id="ssh-22"></a>`#ssh-22` |
-| 80 | TCP | HTTP (redirect → 443) | `0.0.0.0/0` | `az-app` | <a id="http-80"></a>`#http-80` |
-| 443 | TCP | HTTPS / Nginx ingress | `0.0.0.0/0` | `az-app` | <a id="https-443"></a>`#https-443` |
+| 80 | TCP | HTTP demo health ingress | `0.0.0.0/0` | `az-app` | <a id="http-80"></a>`#http-80` |
+| 443 | TCP | Зарезервирован NSG; TLS listener ещё не развёрнут | `0.0.0.0/0` | `az-app` | <a id="https-443"></a>`#https-443` |
 | 3000 | TCP | Grafana UI | `var.operator_ip` | `az-app` | <a id="grafana-3000"></a>`#grafana-3000` |
+
+Текущий demonstration scope публикует через Nginx только read-only маршруты
+`/ledger/health` и `/ledger/ready`. Порты Compose `8081–8085` привязаны к
+`127.0.0.1`; TLS termination остаётся отдельным hardening-этапом.
 
 ## Внутренние (overlay / VNet)
 

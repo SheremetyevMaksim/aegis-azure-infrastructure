@@ -1,16 +1,19 @@
 ---
 title: ADR-0003 — Распределение узлов по 3 Azure регионам
-status: Accepted
+status: Partially Superseded
 date: 2026-03-08
 related:
   - docs/topology.md
   - terraform/azure.tf
+  - docs/adr/0008-storage-tier-eastasia.md
 ---
 
 # ADR-0003: Распределение узлов по 3 Azure регионам
 
 ## Status
-Accepted (2026-03-08).
+Partially superseded by [ADR-0008](0008-storage-tier-eastasia.md) on 2026-07-18:
+the three-region decision remains accepted, while r3 moved from `southeastasia`
+to `eastasia` because the original region had no qualifying available SKU.
 
 ## Context
 В одном регионе у Azure Trial упёрлись в quota: `Standard_D2s_v5` capacity insufficient для 5 VM сразу. Нужно либо переключаться на другой инстанс-тип, либо разносить узлы по регионам. Заодно multi-region даёт реалистичный показ network-проблем (peering, latency, MTU).

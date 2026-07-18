@@ -27,66 +27,54 @@ Aegis — это B2B SaaS-платформа для fintech-компаний, п
 
 Вся инфраструктура полностью управляется через IaC (Terraform + Ansible). Ручные операции запрещены.
 
-### 0. Сборка базового образа (Packer)
-Мы используем "золотые образы" (Immutable Images) для ускорения развертывания. Все тяжелые зависимости (LVM, WireGuard, Docker, Java) уже вшиты в образ. Образ хранится в **Azure Compute Gallery** и доступен во всех регионах.
+### 0. Закреплённый базовый образ (Packer)
+Мы используем "золотой образ" для четырёх основных VM. Storage tier в eastasia
+использует Gen2 marketplace image с Ansible bootstrap, поскольку защищённая
+Gallery version не реплицирована в новый r3; см. [ADR-0008](docs/adr/0008-storage-tier-eastasia.md).
 
-```bash
-cd packer
-packer build ubuntu-base.pkr.hcl
-```
+В существующем окружении `packer build` не выполнять: проверенная Gallery version
+закреплена в `terraform/image.auto.tfvars`, чтобы новая timestamp-version не
+вызвала replacement четырёх работающих VM. В новой подписке Entra-only backend,
+Gallery и pinned image создаются отдельным явно одобренным prerequisite-процессом;
+Deploy только проверяет их read-only и не выполняет bootstrap/build/import.
 
 ### 1. Поднятие облачных ресурсов (Terraform)
-Terraform создаст VNet, пиринги (Full Mesh) и 5 виртуальных машин, используя последний образ из Gallery.
-```bash
-cd terraform
-terraform apply -auto-approve
+Оркестратор создаёт saved plan, блокирует неожиданные delete/replacement и
+выполняет Terraform → SSH readiness → Ansible → Application → Verify.
+```powershell
+.\scripts\aegis.ps1 -Action Deploy -ConfirmDeployment
 ```
 
-### 2. Конфигурация узлов (Ansible)
-Ansible раскатает LVM/RAID, настроит ядро, поднимет WireGuard mesh и установит все базы данных (PostgreSQL, MongoDB, Redis, Kafka, etcd).
-Развертывание оптимизировано (SSH Pipelining, Forks=20) и устойчиво к изменениям имен дисков (LUN discovery).
+### 2. Повторная read-only проверка
+Deploy уже выполняет конфигурацию узлов, Application и Verify. Повторить только
+приёмочные проверки без изменения инфраструктуры можно командой:
 
-```bash
-cd ../ansible
-ansible-playbook -i inventory/hosts.ini site.yml
+```powershell
+.\scripts\aegis.ps1 -Action Verify
 ```
 
 ---
 
 ## 🔑 Доступ к серверам (Bastion SSH)
 
-Публичный IP есть **только у балансировщика (`az-app`)**. Все остальные серверы скрыты за NAT. Доступ к ним осуществляется через `ProxyJump` (`-J`). 
+Публичный IP есть только у `az-app`. Terraform генерирует bastion/ProxyJump
+конфигурацию, поэтому динамические IP не нужно копировать в документацию:
 
-*IP бастиона подставьте из вывода `terraform output` (или посмотрите в Azure).*
-
-**1. Доступ на бастион (az-app / Ingress / Monitoring):**
 ```bash
-ssh -i ~/.ssh/id_ed25519 -o StrictHostKeyChecking=accept-new ansible_user@<AZ_APP_PUBLIC_IP>
+ssh -F terraform/.generated/ssh_config az-app
+ssh -F terraform/.generated/ssh_config az-db
+ssh -F terraform/.generated/ssh_config az-kafka
+ssh -F terraform/.generated/ssh_config az-etcd
+ssh -F terraform/.generated/ssh_config az-storage
 ```
 
-**2. Доступ к Базам Данных (az-db):**
-```bash
-ssh -i ~/.ssh/id_ed25519 -J ansible_user@<AZ_APP_PUBLIC_IP> -o StrictHostKeyChecking=accept-new ansible_user@10.10.1.5
-```
-
-**3. Доступ к Message Broker (az-kafka):**
-```bash
-ssh -i ~/.ssh/id_ed25519 -J ansible_user@<AZ_APP_PUBLIC_IP> -o StrictHostKeyChecking=accept-new ansible_user@10.11.1.4
-```
-
-**4. Доступ к Coordination (az-etcd):**
-```bash
-ssh -i ~/.ssh/id_ed25519 -J ansible_user@<AZ_APP_PUBLIC_IP> -o StrictHostKeyChecking=accept-new ansible_user@10.11.1.5
-```
-
-**5. Доступ к Archive/Backups (az-storage):**
-```bash
-ssh -i ~/.ssh/id_ed25519 -J ansible_user@<AZ_APP_PUBLIC_IP> -o StrictHostKeyChecking=accept-new ansible_user@10.12.1.4
-```
-
-> **Полезные UI интерфейсы (через SSH туннель к бастиону):**
-> - **Grafana:** `http://localhost:3000`
-> - **Aegis API (Sandbox):** `http://localhost:8080`
+> **Проверенные demo endpoints:**
+> - **Aegis API health:** `http://<app-public-ip>/ledger/health`
+> - **Grafana:** `http://<app-public-ip>:3000` (доступ ограничен `operator_ip`)
+>
+> Прямые порты приложений `8081–8085` привязаны к loopback. Публичный Nginx
+> пропускает только read-only `/ledger/health` и `/ledger/ready`; TLS остаётся
+> отдельным hardening-этапом.
 # Documentation
 
 - [Project Guide](docs/PROJECT_GUIDE.md)

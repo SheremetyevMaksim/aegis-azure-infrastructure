@@ -130,8 +130,9 @@ resource "local_file" "hv_az_etcd" {
 resource "local_file" "hv_az_storage" {
   filename = "../ansible/inventory/host_vars/az-storage.yml"
   content = yamlencode({
-    aegis_cloud  = "azure",
-    aegis_region = azurerm_resource_group.r3.location,
+    aegis_cloud          = "azure",
+    aegis_region         = azurerm_resource_group.r3.location,
+    aegis_immutable_base = !local.storage_uses_marketplace_image,
     aegis_data_devices = [
       { name = "backups", dev = "/dev/md0", fs = "xfs", mount = "/mnt/backups" }
     ],

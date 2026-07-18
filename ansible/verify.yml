@@ -1,0 +1,124 @@
+---
+# Read-only acceptance checks. Commands return only pass/fail and never print
+# WireGuard keys, credentials, application payloads or database contents.
+- name: Verify common node services
+  hosts: azure_nodes
+  become: yes
+  gather_facts: no
+  tasks:
+    - name: Verify full WireGuard mesh reachability and fresh handshakes
+      shell: |
+        set -e
+        {% for peer in groups['azure_nodes'] if peer != inventory_hostname %}
+        ping -c 1 -W 3 10.100.0.{{ groups['azure_nodes'].index(peer) + 10 }} >/dev/null
+        {% endfor %}
+        test "$(wg show wg0 peers | wc -l)" -eq 4
+        now="$(date +%s)"
+        wg show wg0 latest-handshakes | awk -v now="$now" '
+          NF != 2 || $2 == 0 || now - $2 > 120 { stale = 1 }
+          END { exit stale }
+        '
+      args:
+        executable: /bin/bash
+      changed_when: false
+      no_log: true
+
+    - name: Verify Node Exporter
+      command: systemctl is-active --quiet node_exporter
+      changed_when: false
+
+- name: Verify storage RAID and mount
+  hosts: storage_nodes
+  become: yes
+  gather_facts: no
+  tasks:
+    - name: Verify active RAID5 and backup mount
+      shell: >-
+        grep -q '^md0 : active raid5' /proc/mdstat &&
+        mdadm --detail --test /dev/md0 >/dev/null &&
+        findmnt --mountpoint /mnt/backups >/dev/null
+      changed_when: false
+
+- name: Verify application and observability
+  hosts: app_nodes
+  become: yes
+  gather_facts: no
+  tasks:
+    - name: Verify host services
+      shell: >-
+        systemctl is-active --quiet docker &&
+        systemctl is-active --quiet grafana-server &&
+        systemctl is-active --quiet victoriametrics
+      changed_when: false
+
+    - name: Verify all Compose services are running and healthy
+      shell: |
+        set -o pipefail
+        cd /opt/aegis-app
+        test "$(docker compose config --services | wc -l)" -eq 10
+        docker compose ps --format json | python3 -c '
+        import json, sys
+        raw = sys.stdin.read().strip()
+        try:
+            data = json.loads(raw)
+            rows = data if isinstance(data, list) else [data]
+        except json.JSONDecodeError:
+            rows = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        assert len(rows) == 10
+        assert all(row.get("State") == "running" for row in rows)
+        assert all(row.get("Health", "") in ("", "healthy") for row in rows)
+        '
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Verify application health endpoints
+      shell: |
+        set -e
+        for port in 8081 8082 8083 8084 8085; do
+          curl --fail --silent --show-error --output /dev/null \
+            "http://127.0.0.1:${port}/health"
+        done
+        for port in 8081 8082 8083; do
+          curl --fail --silent --show-error --output /dev/null \
+            "http://127.0.0.1:${port}/ready"
+        done
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Verify application ports are bound only to loopback
+      shell: |
+        set -e
+        for port in 8081 8082 8083 8084 8085; do
+          test "$(ss -H -lnt | awk -v endpoint="127.0.0.1:${port}" '$4 == endpoint { count++ } END { print count+0 }')" -eq 1
+        done
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Verify legacy sandbox is absent
+      shell: >-
+        test ! -e /etc/systemd/system/aegis-app.service &&
+        test "$(ss -H -lnt | awk '$4 ~ /:8080$/ { count++ } END { print count+0 }')" -eq 0
+      changed_when: false
+
+    - name: Verify Grafana and allowlisted application ingress
+      shell: |
+        set -e
+        curl --fail --silent --show-error --output /dev/null \
+          http://127.0.0.1:3000/api/health
+        curl --fail --silent --show-error \
+          http://127.0.0.1/ledger/health | python3 -c '
+        import json, sys
+        result = json.load(sys.stdin)
+        assert result.get("status") == "ok"
+        assert result.get("service") == "ledger-api"
+        '
+        curl --fail --silent --show-error --output /dev/null \
+          http://127.0.0.1/ledger/ready
+        test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
+          -X POST http://127.0.0.1/v1/entries)" -eq 404
+      args:
+        executable: /bin/bash
+      changed_when: false

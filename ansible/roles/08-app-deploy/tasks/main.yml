@@ -16,6 +16,47 @@
     mode: '0755'
   become: yes
 
+# Старый SimpleHTTP sandbox слушал 0.0.0.0:8080 из /opt/aegis-app и мог
+# раздавать размещённый рядом .env. Он не является частью Compose deployment.
+- name: Проверка legacy sandbox unit
+  stat:
+    path: /etc/systemd/system/aegis-app.service
+  register: aegis_legacy_sandbox_unit
+  become: yes
+
+- name: Остановка и отключение legacy sandbox
+  systemd:
+    name: aegis-app
+    state: stopped
+    enabled: no
+  become: yes
+  when: aegis_legacy_sandbox_unit.stat.exists
+
+- name: Удаление legacy sandbox artifacts
+  file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/aegis-app.service
+    - /opt/aegis-app/app.py
+  become: yes
+  register: aegis_legacy_sandbox_cleanup
+
+- name: Обновление systemd после удаления legacy sandbox
+  systemd:
+    daemon_reload: yes
+  become: yes
+  when: aegis_legacy_sandbox_cleanup.changed
+
+# Marketplace/Packer images могут отличаться по набору утилит; synchronize
+# требует rsync на обеих сторонах независимо от выбранного base image.
+- name: Установка rsync на app node
+  apt:
+    name: rsync
+    state: present
+    update_cache: yes
+  become: yes
+
 # Зачем: Синкнуть исходный код микросервисов на az-app.
 # Почему так: synchronize = обёртка над rsync, выполняется на controller'е (delegate_to). --delete
 #   удаляет на сервере файлы, которых нет локально, превращая remote-каталог в зеркало.
@@ -43,6 +84,18 @@
     dest: /opt/aegis-app/docker-compose.yml
     mode: '0644'
 
+# Compose получает credential из локально сгенерированного Ansible extra-vars;
+# файл остаётся только на VM и никогда не попадает в task output.
+- name: Создание защищённого Compose environment file
+  copy:
+    dest: /opt/aegis-app/.env
+    content: "POSTGRES_PASSWORD={{ aegis_pg_password }}\n"
+    owner: "{{ ansible_user }}"
+    group: "{{ ansible_user }}"
+    mode: '0600'
+  become: yes
+  no_log: yes
+
 # Зачем: Поднять/обновить контейнеры.
 # Почему так: docker_compose_v2 идемпотентно сравнивает желаемое состояние с running контейнерами,
 #   пересобирает образы при изменении кода (build: yes), стартует только нужное.
@@ -52,4 +105,39 @@
     state: present
     build: always
     pull: missing
+    wait: true
+    wait_timeout: 600
   become: yes
+
+# Nginx остаётся единственной публичной точкой входа и пропускает только
+# read-only health/readiness маршруты Ledger API. Прямые Compose ports
+# привязаны к loopback в docker-compose.yml.
+- name: Установка конфигурации Aegis ingress
+  template:
+    src: aegis-nginx.conf.j2
+    dest: /etc/nginx/sites-available/aegis
+    owner: root
+    group: root
+    mode: '0644'
+  become: yes
+  notify: Reload Nginx
+
+- name: Отключение стандартного сайта Nginx
+  file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  become: yes
+  notify: Reload Nginx
+
+- name: Включение Aegis ingress
+  file:
+    src: /etc/nginx/sites-available/aegis
+    dest: /etc/nginx/sites-enabled/aegis
+    state: link
+  become: yes
+  notify: Reload Nginx
+
+- name: Проверка конфигурации Nginx
+  command: nginx -t
+  become: yes
+  changed_when: false
