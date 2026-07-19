@@ -18,8 +18,9 @@ variable "client_id" {
 }
 
 variable "client_secret" {
-  type    = string
-  default = env("ARM_CLIENT_SECRET")
+  type      = string
+  sensitive = true
+  default   = env("ARM_CLIENT_SECRET")
 }
 
 variable "tenant_id" {

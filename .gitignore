@@ -1,11 +1,50 @@
+# IDE and OS metadata
 .idea/
-terraform/*.tfplan
+.vscode/*.local.json
+.DS_Store
+Thumbs.db
 
-# Local runtime credentials; keep the safe template below versioned.
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Logs and local reports
+*.log
+reports/
+gitleaks-report.*
+
+# Runtime credentials and local configuration
 .env
 .env.local
 .env.*.local
 *.secret
 *.secrets
+*.pem
+*.key
+*.pfx
+*.p12
+id_rsa
+id_ed25519
 
+# Aegis runtime state
 .aegis/
+
+# Terraform generated and sensitive artifacts
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform/backend.hcl
+terraform/terraform.tfvars
+terraform/.generated/
+terraform/crash.log
+
+# Generated Ansible inventory artifacts are managed by terraform/inventory.tf
+# Existing tracked baseline files remain visible; new local generated files are ignored.
+ansible/inventory/*.generated.ini
+ansible/inventory/host_vars/*.generated.yml

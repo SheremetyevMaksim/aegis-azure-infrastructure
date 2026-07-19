@@ -42,7 +42,10 @@
       changed_when: false
 
     - name: 2. last_wal_replay_lsn на slave (через WG)
-      shell: PGPASSWORD={{ pg_app_password }} psql -h {{ slave_wg_ip }} -U {{ pg_app_user }} -d {{ pg_app_db }} -tAc "SELECT pg_last_wal_replay_lsn();"
+      shell: psql -h {{ slave_wg_ip }} -U {{ pg_app_user }} -d {{ pg_app_db }} -tAc "SELECT pg_last_wal_replay_lsn();"
+      environment:
+        PGPASSWORD: "{{ pg_app_password }}"
+      no_log: true
       register: slave_lsn
       changed_when: false
 
@@ -62,8 +65,11 @@
     # Используем существующую таблицу transactions — на standby любая запись = ошибка.
     - name: 3. INSERT на slave (должен упасть)
       shell: |
-        PGPASSWORD={{ pg_app_password }} psql -h {{ slave_wg_ip }} -U {{ pg_app_user }} -d {{ pg_app_db }} -c \
+        psql -h {{ slave_wg_ip }} -U {{ pg_app_user }} -d {{ pg_app_db }} -c \
           "INSERT INTO transactions DEFAULT VALUES;"
+      environment:
+        PGPASSWORD: "{{ pg_app_password }}"
+      no_log: true
       register: slave_write
       failed_when: slave_write.rc == 0
       changed_when: false
@@ -119,8 +125,11 @@
 
         - name: "5. Ожидание slave replay до LSN={{ master_lsn }}"
           shell: |
-            PGPASSWORD={{ pg_app_password }} psql -h {{ slave_wg_ip }} -U {{ pg_app_user }} -d {{ pg_app_db }} -tAc \
+            psql -h {{ slave_wg_ip }} -U {{ pg_app_user }} -d {{ pg_app_db }} -tAc \
               "SELECT pg_wal_lsn_diff('{{ master_lsn }}', pg_last_wal_replay_lsn());"
+          environment:
+            PGPASSWORD: "{{ pg_app_password }}"
+          no_log: true
           register: lsn_lag
           until: (lsn_lag.stdout | trim | int) <= 0
           retries: 30
@@ -129,8 +138,11 @@
 
         - name: 5. COUNT на slave
           shell: |
-            PGPASSWORD={{ pg_app_password }} psql -h {{ slave_wg_ip }} -U {{ pg_app_user }} -d {{ pg_app_db }} -tAF'|' \
+            psql -h {{ slave_wg_ip }} -U {{ pg_app_user }} -d {{ pg_app_db }} -tAF'|' \
               -c "{{ count_query.stdout | trim }};"
+          environment:
+            PGPASSWORD: "{{ pg_app_password }}"
+          no_log: true
           register: slave_snapshot
           changed_when: false
 

@@ -18,7 +18,7 @@ variable "azure_locations" {
 }
 variable "azure_vm_size" { default = "Standard_D2s_v5" }
 variable "azure_storage_location" {
-  description = "Optional location override for the unfinished r3 storage tier. Null preserves azure_locations[2]."
+  description = "Optional location override for the r3 storage tier. Null preserves azure_locations[2]."
   type        = string
   default     = null
 }

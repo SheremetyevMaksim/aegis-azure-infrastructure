@@ -1,0 +1,142 @@
+name: Quality
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  repository:
+    name: Repository and Compose
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install validation dependency
+        run: python -m pip install --disable-pip-version-check "PyYAML==6.0.2"
+
+      - name: Validate repository structure and syntax
+        run: python scripts/validate_repository.py
+
+      - name: Validate Docker Compose model
+        env:
+          POSTGRES_PASSWORD: ci-placeholder
+        run: docker compose config --quiet
+
+  terraform:
+    name: Terraform
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.15.8"
+          terraform_wrapper: false
+
+      - name: Format check
+        run: terraform -chdir=terraform fmt -check -recursive
+
+      - name: Initialize without backend
+        run: terraform -chdir=terraform init -backend=false -input=false
+
+      - name: Validate configuration
+        run: terraform -chdir=terraform validate -no-color
+
+  packer:
+    name: Packer
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Packer
+        uses: hashicorp/setup-packer@v3.2.0
+        with:
+          version: "1.15.4"
+
+      - name: Format check
+        run: packer fmt -check packer/ubuntu-base.pkr.hcl
+
+      - name: Initialize plugins
+        run: packer init packer/ubuntu-base.pkr.hcl
+
+      - name: Syntax validation
+        env:
+          ARM_SUBSCRIPTION_ID: 00000000-0000-0000-0000-000000000000
+        run: packer validate -syntax-only packer/ubuntu-base.pkr.hcl
+
+  ansible:
+    name: Ansible syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Ansible Core
+        run: python -m pip install --disable-pip-version-check "ansible-core==2.21.2"
+
+      - name: Install required collections
+        run: ansible-galaxy collection install -r requirements.yml
+        working-directory: ansible
+
+      - name: Syntax-check playbooks with isolated CI inventory
+        working-directory: ansible
+        env:
+          ANSIBLE_CONFIG: ansible.cfg
+        shell: bash
+        run: |
+          set -euo pipefail
+          inventory="../.github/fixtures/ansible/hosts.ini"
+          while IFS= read -r playbook; do
+            echo "Checking $playbook"
+            ansible-playbook -i "$inventory" "$playbook" --syntax-check
+          done < <(find . -type f \( -name '*.yml' -o -name '*.yaml' \) \
+            ! -path './inventory/*' \
+            ! -path './roles/*/tasks/*' \
+            ! -path './roles/*/handlers/*' \
+            ! -name 'requirements.yml' | sort)
+
+  powershell:
+    name: PowerShell parser
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Parse orchestration script
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path './scripts/aegis.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors.Count -gt 0) {
+            $errors | Format-List
+            exit 1
+          }
+          Write-Host 'PowerShell parser check passed.'

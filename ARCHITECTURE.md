@@ -1,138 +1,196 @@
 ---
-title: Архитектура Aegis Capstone
+title: Aegis Architecture
 status: stable
-audience: [contributors, llm, reviewers]
-last_verified: 2026-07-18
+audience: [contributors, reviewers, ops]
+last_verified: 2026-07-19
 related:
-  - CLAUDE.md
+  - README.md
   - docs/topology.md
   - docs/ports.md
-  - docs/adr/
+  - docs/DEPLOYMENT_READINESS.md
+  - docs/KNOWN_LIMITATIONS.md
 ---
 
-# Архитектура Aegis Capstone
+# Aegis Architecture
 
-> **TL;DR.** 5 VM в Azure (3 региона), пять изолированных tier'ов, связанных WireGuard full-mesh поверх VNet peering. Каждая база данных на отдельной VM или на отдельных физических дисках. Будущий Kubernetes — только на ingress-tier; stateful-tier намеренно остаётся на bare-metal/VM.
+## 1. Architectural intent
 
----
+Aegis is an educational multi-region Azure platform built to demonstrate a complete infrastructure delivery path rather than a production SLA. The design separates ingress, stateful, messaging, coordination and storage responsibilities across five Linux virtual machines.
 
-## 1. Tier'ы и узлы
+The repository distinguishes three views:
 
-| Tier | Узел | Регион | Public IP | Назначение |
+1. **Current infrastructure** — deployed and verified Azure, network, hosts, storage, observability and application runtime.
+2. **Current application path** — a hybrid demonstration profile using both local Compose dependencies and remote Kafka.
+3. **Target architecture** — the intended fully remote service topology and production hardening direction.
+
+Claims about target state must not be presented as completed evidence.
+
+## 2. Current infrastructure topology
+
+| Tier | Node | Azure region | Public IP | Current responsibility |
 |---|---|---|---|---|
-| `ingress-tier` | `az-app` | r1 (australiaeast) | ✅ | Nginx (L7), будущий K8s control-plane, observability stack (VictoriaMetrics + Grafana) |
-| `stateful-tier` | `az-db` | r1 | — | PostgreSQL, MongoDB, Redis (изоляция I/O — ADR-0002) |
-| `messaging-tier` | `az-kafka` | r2 (australiasoutheast) | — | Kafka в KRaft, 2 диска JBOD (xfs) |
-| `coordination-tier` | `az-etcd` | r2 | — | etcd, single-node (capstone-компромисс) |
-| `storage-tier` | `az-storage` | r3 (eastasia) | — | RAID 5 из 3 дисков, бэкапы, DR |
-
-Регионы и адресные пространства VNet — см. [docs/topology.md](docs/topology.md).
-
-## 2. Tier-диаграмма
+| Ingress/application | `az-app` | `australiaeast` | Yes | Nginx, five FastAPI services, local Compose dependencies, Grafana, VictoriaMetrics |
+| Database | `az-db` | `australiaeast` | No | Native PostgreSQL, MongoDB and Redis; PostgreSQL replication target/source roles |
+| Messaging | `az-kafka` | `australiasoutheast` | No | Kafka in KRaft mode |
+| Coordination | `az-etcd` | `australiasoutheast` | No | Single-node etcd demonstration service |
+| Storage/DR | `az-storage` | `eastasia` | No | RAID5 storage and backup target |
 
 ```mermaid
-graph TB
-  subgraph r1["Region r1 — australiaeast"]
-    APP["az-app<br/>ingress-tier<br/>nginx + monitoring"]
-    DB["az-db<br/>stateful-tier<br/>PG / Mongo / Redis"]
-  end
-  subgraph r2["Region r2 — australiasoutheast"]
-    KAFKA["az-kafka<br/>messaging-tier<br/>Kafka KRaft"]
-    ETCD["az-etcd<br/>coordination-tier<br/>etcd"]
-  end
-  subgraph r3["Region r3 — eastasia"]
-    STORAGE["az-storage<br/>storage-tier<br/>RAID5 backups"]
+flowchart TB
+  Internet((Internet)) -->|22 allowlisted, 80 health| APP
+
+  subgraph R1["australiaeast"]
+    APP["az-app\nNginx + application + observability"]
+    DB["az-db\nPostgreSQL + MongoDB + Redis"]
   end
 
-  Internet((Internet)) -->|HTTP demo health, SSH whitelist| APP
-  APP -.WG mesh.- DB
-  APP -.WG mesh.- KAFKA
-  APP -.WG mesh.- ETCD
-  APP -.WG mesh.- STORAGE
-  DB -.WG mesh.- KAFKA
-  DB -.WG mesh.- ETCD
-  DB -.WG mesh.- STORAGE
-  KAFKA -.WG mesh.- ETCD
-  KAFKA -.WG mesh.- STORAGE
-  ETCD -.WG mesh.- STORAGE
+  subgraph R2["australiasoutheast"]
+    KAFKA["az-kafka\nKafka KRaft"]
+    ETCD["az-etcd\netcd"]
+  end
+
+  subgraph R3["eastasia"]
+    STORAGE["az-storage\nRAID5"]
+  end
+
+  APP <-. WG .-> DB
+  APP <-. WG .-> KAFKA
+  APP <-. WG .-> ETCD
+  APP <-. WG .-> STORAGE
+  DB <-. WG .-> KAFKA
+  DB <-. WG .-> ETCD
+  DB <-. WG .-> STORAGE
+  KAFKA <-. WG .-> ETCD
+  KAFKA <-. WG .-> STORAGE
+  ETCD <-. WG .-> STORAGE
 ```
 
-Full-mesh VNet peering и WireGuard связность подтверждены read-only Verify;
-решение r2↔r3 зафиксировано в [ADR-0006](docs/adr/0006-r2-r3-peering.md).
+The VNet topology is a full mesh across three regions. WireGuard creates an encrypted service overlay with deterministic node addresses in `10.100.0.0/24`.
 
-## 3. Поток данных приложения (целевой)
+## 3. Network and access boundaries
 
-Приложение — платёжный сервис Aegis Pay. Подробности — [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md).
+- Only `az-app` receives a public IP.
+- SSH is restricted to `operator_ip` and private nodes are accessed through `ProxyJump`.
+- Nginx exposes demonstration health/readiness routes; direct FastAPI ports are loopback-only.
+- Database and messaging ports are not opened to the Internet.
+- NSG controls the Azure edge, while UFW and WireGuard enforce host/service boundaries.
+- WireGuard protects transport, but it is not a substitute for service identity or application-level TLS.
+
+The authoritative address and port references are [docs/topology.md](docs/topology.md) and [docs/ports.md](docs/ports.md).
+
+## 4. Current application runtime
+
+Five FastAPI services are deployed on `az-app`:
+
+| Service | Port | Current data path |
+|---|---:|---|
+| `ledger-api` | 8081 | Compose PostgreSQL |
+| `normalizer` | 8082 | Compose MongoDB, Redis and Kafka |
+| `matcher` | 8083 | Compose Redis |
+| `producer` | 8084 | Remote Kafka on `az-kafka` through WireGuard |
+| `tx-writer` | 8085 | Remote Kafka to Compose PostgreSQL |
 
 ```mermaid
-graph LR
-  Client -->|HTTP demo health| Nginx[Nginx<br/>az-app]
-  Nginx --> LedgerAPI[ledger-api]
-  LedgerAPI -->|TX| PG[(PostgreSQL)]
-  LedgerAPI -->|future event| Kafka[(Kafka)]
-
-  Kafka --> Ledger[ledger-worker]
-  Kafka --> Fraud[fraud-detector]
-  Kafka --> Notify[notification-service]
-
-  Ledger -->|leader election| Etcd[(etcd)]
-  Ledger -->|update balances| PG
-  Fraud -->|aggregates| Mongo[(MongoDB)]
-  Fraud -->|hot rules| Redis
-
-  ReadAPI[read-api] -->|denorm view| Mongo
-  ReadAPI -->|hot cache| Redis
-
-  All[All services] -.metrics.-> VM[VictoriaMetrics]
-  PG --> WALG[WAL-G]
-  WALG -->|nightly+continuous| Storage[az-storage RAID5]
+flowchart LR
+  Client --> Nginx
+  Nginx --> Ledger[ledger-api]
+  Ledger --> LPG[(Compose PostgreSQL)]
+  Normalizer --> LM[(Compose MongoDB)]
+  Normalizer --> LR[(Compose Redis)]
+  Normalizer --> LK[(Compose Kafka)]
+  Matcher --> LR
+  Producer --> RK[(Remote Kafka KRaft)]
+  RK --> Writer[tx-writer]
+  Writer --> LPG
 ```
 
-Каждая стрелка = реальный сетевой вызов через WG mesh, **не локальный IPC**.
+This hybrid profile is intentional for the current demonstration. Native services on `az-db` and the replication/cutover automation represent the migration and resilience workstream, not proof that every application dependency already uses the remote tier.
 
-## 4. Архитектурные решения
+## 5. Infrastructure delivery plane
 
-Все нетривиальные выборы зафиксированы в [docs/adr/](docs/adr/). Ключевые:
+```mermaid
+flowchart LR
+  Packer --> Gallery[Azure Compute Gallery]
+  Terraform --> Azure[Azure resource graph]
+  Terraform --> Generated[SSH config and Ansible inventory]
+  Generated --> Ansible
+  Ansible --> Hosts[OS, storage, network and services]
+  PowerShell --> Packer
+  PowerShell --> Terraform
+  PowerShell --> Ansible
+  PowerShell --> Verify[Read-only verification]
+```
 
-| ADR | Решение |
+Responsibilities:
+
+- **Packer** defines the immutable Ubuntu base image.
+- **Terraform** owns Azure resources and generated connection artifacts.
+- **Ansible** configures operating systems, disks, WireGuard, stateful services, observability and application deployment.
+- **PowerShell** coordinates stages, safety gates, checkpoints and verification.
+- **GitHub Actions** performs static/non-destructive validation only.
+
+## 6. Stateful and resilience mechanisms
+
+Implemented mechanisms include:
+
+- dedicated managed disks and LVM/filesystem configuration;
+- RAID5 on `az-storage`;
+- PostgreSQL streaming-replication setup and verification playbooks;
+- planned promotion, post-promotion checks and application repointing;
+- Kafka KRaft deployment;
+- deployment checkpoints and repeatable verification.
+
+Not yet demonstrated as production evidence:
+
+- automated PostgreSQL failover with fencing and rejoin;
+- multi-broker Kafka;
+- multi-member etcd;
+- immutable offsite backups and restore rehearsal;
+- measured RPO/RTO under failure.
+
+## 7. Current evidence
+
+The 18 July 2026 deployment verified:
+
+- five Azure VMs in three regions;
+- generated inventory and SSH readiness;
+- successful Ansible foundation and application deployment;
+- WireGuard full mesh;
+- Node Exporter and observability services;
+- storage RAID/mount;
+- ten Compose services;
+- restricted Nginx health/readiness surface;
+- credentials outside Git and Terraform state;
+- post-deployment Terraform `No changes`.
+
+See [docs/DEPLOYMENT_READINESS.md](docs/DEPLOYMENT_READINESS.md) for the evidence matrix.
+
+## 8. Target direction
+
+The target architecture evolves the demonstration toward:
+
+- redundant ingress and stateless workloads on Kubernetes;
+- remote stateful dependencies for all application services;
+- service TLS/mTLS and managed identity;
+- Azure Key Vault or another external secret-management workflow;
+- multi-node Kafka and etcd or removal of unnecessary coordination components;
+- offsite immutable backup, restore testing and DR exercises;
+- SLOs, alerts, centralized logging and tracing;
+- policy as code, cost controls and environment promotion.
+
+The authoritative production-gap list is [docs/KNOWN_LIMITATIONS.md](docs/KNOWN_LIMITATIONS.md).
+
+## 9. Architectural decisions
+
+Key ADRs:
+
+| ADR | Decision |
 |---|---|
-| [0001](docs/adr/0001-databases-on-vm-not-k8s.md) | Базы данных — на VM, не в K8s |
-| [0002](docs/adr/0002-disk-isolation-per-database.md) | Каждая БД на отдельном managed disk + LVM |
-| [0003](docs/adr/0003-multi-region-topology.md) | Распределение узлов по 3 регионам |
-| [0004](docs/adr/0004-wireguard-mesh-zero-trust.md) | WireGuard full-mesh поверх VNet peering |
-| [0005](docs/adr/0005-remove-generate-tf-py.md) | Удаление `generate_tf.py`, `*.tf` — единственный источник правды |
-| [0006](docs/adr/0006-r2-r3-peering.md) | (Open) Добавить r2↔r3 peering или принять hub-and-spoke |
-
-## 5. Что в инфре есть, но пока не используется
-
-Инфра богаче, чем текущее приложение. Это **намеренно** — capstone должен показать готовый фундамент. План задействования — в [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md).
-
-| Компонент | Текущее использование | Целевое |
-|---|---|---|
-| PostgreSQL | пустая инсталляция | `payments`, `balances`, WAL-G → S3 |
-| MongoDB | пустая инсталляция | read-models, fraud aggregates |
-| Redis | пустая инсталляция | idempotency keys, hot cache, rate limiting |
-| Kafka KRaft | пустые топики | event bus между сервисами |
-| etcd | single-node идёт | leader election для воркеров |
-| RAID5 storage | смонтирован | приёмник бэкапов WAL-G / mongodump |
-| VictoriaMetrics + Grafana | поднимается | метрики всех сервисов + system metrics |
-| containerd | поднимается на app | runtime для микросервисов (потом — K8s) |
-| WireGuard mesh | поднимается | плоскость управления для Zero-Trust |
-
-## 6. Out of scope (намеренно)
-
-- High Availability на уровне БД (Patroni / MongoDB Replica Set / Kafka >1 brokers) — будет в roadmap.
-- Vault / SOPS для секретов — пока plain Ansible vars.
-- TLS между сервисами — WG mesh даёт зашифрованную транспортную плоскость, отдельный mTLS не делаем.
-- Multi-cloud — был в ранних версиях, упразднён (см. git log).
-- Real ML в fraud-detector — будут rule-based детекторы.
-
-## 7. Roadmap (high-level)
-
-См. [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) для пофазного плана. Кратко:
-
-1. **Phase 0 — Hygiene.** Починить инфру (peering, удалить генератор, ADR'ы).
-2. **Phase 1 — Foundation.** Полный прогон Ansible до зелёного, dashboard в Grafana.
-3. **Phase 2 — Services.** 5–6 сервисов Aegis Pay, каждый со своей ролью.
-4. **Phase 3 — Demo.** `make demo` — load-generator + автоматический показ потока в Grafana.
-5. **Phase 4 — Hardening (optional).** HA, Vault, K8s миграция ingress-tier.
+| [0001](docs/adr/0001-databases-on-vm-not-k8s.md) | Databases remain on VMs for the capstone |
+| [0002](docs/adr/0002-disk-isolation-per-database.md) | Database I/O isolation with dedicated disks/LVM |
+| [0003](docs/adr/0003-multi-region-topology.md) | Three-region node placement |
+| [0004](docs/adr/0004-wireguard-mesh-zero-trust.md) | WireGuard full mesh over VNet peering |
+| [0005](docs/adr/0005-remove-generate-tf-py.md) | Terraform files are the infrastructure source of truth |
+| [0006](docs/adr/0006-r2-r3-peering.md) | Direct r2-to-r3 peering |
+| [0007](docs/adr/0007-local-stateful-in-compose.md) | Explicit hybrid Compose/native stateful profile |
+| [0008](docs/adr/0008-storage-tier-eastasia.md) | Storage tier placement and image strategy in eastasia |

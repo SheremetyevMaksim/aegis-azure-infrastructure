@@ -13,7 +13,7 @@ from typing import Literal
 
 import asyncpg
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
 
@@ -111,10 +111,9 @@ async def ready():
         deps["postgres"] = f"error: {type(e).__name__}"
         ok = False
     if not ok:
-        return Response(
-            content=f'{{"ready": false, "deps": {deps}}}',
+        return JSONResponse(
+            content={"ready": False, "deps": deps},
             status_code=503,
-            media_type="application/json",
         )
     return {"ready": True, "deps": deps}
 

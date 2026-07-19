@@ -47,7 +47,7 @@ last_verified: 2026-04-29
 ### 1.5 Stable anchors
 Имена файлов, заголовки H1/H2 и якоря — стабильны. Если переименовываешь — оставь редирект-стаб:
 ```markdown
-> Этот документ переехал в [новое-имя.md](новое-имя.md).
+> Этот документ переехал в `новое-имя.md`.
 ```
 
 ### 1.6 Generated ≠ authored, и они не смешиваются
@@ -66,7 +66,7 @@ status: draft | stable | deprecated
 audience: [ops, llm, contributors, reviewers]   # один или несколько
 last_verified: YYYY-MM-DD                       # когда последний раз сверялся с реальностью
 related:                                        # опционально
-  - docs/adr/0003-disk-isolation.md
+  - docs/adr/0002-disk-isolation-per-database.md
   - ansible/roles/06-stateful-tier/
 ---
 ```
@@ -135,7 +135,7 @@ ADR **не редактируются после Accepted** — если реш�
 - Имена хостов — канонические (`az-app`, не «application server»).
 
 ### Ссылки
-- Всегда относительные внутри репо: `[ADR-0003](adr/0003-disk-isolation.md)`.
+- Всегда относительные внутри репо: `[ADR-0003](adr/0002-disk-isolation-per-database.md)`.
 - Внешние ссылки — с описанием, не голый URL: `[Mermaid syntax](https://mermaid.js.org/syntax/flowchart.html)`.
 
 ### Что НЕ писать
