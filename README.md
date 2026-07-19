@@ -189,6 +189,7 @@ See [CONTRIBUTORS.md](CONTRIBUTORS.md) for attribution. Git history remains the 
 
 - [Project Guide](docs/PROJECT_GUIDE.md)
 - [Architecture](ARCHITECTURE.md)
+- [Interview Guide](docs/INTERVIEW_GUIDE.md)
 - [Project Walkthrough](docs/PROJECT_WALKTHROUGH.md)
 - [Presentation scenarios](docs/PRESENTATION.md)
 - [Deployment Readiness](docs/DEPLOYMENT_READINESS.md)
